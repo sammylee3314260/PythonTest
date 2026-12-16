@@ -271,6 +271,7 @@ def main():
 
         ### Start PIV analysis
         PIV_NPZ_OUTPUT_PATH = OUTPUT_FOLDER / f"{f.stem}_piv_result.npz"
+        frame = img.shape[0]
         if PIV_NPZ_OUTPUT_PATH.exists():
             piv_npz = np.load(str(PIV_NPZ_OUTPUT_PATH))
             x_result = piv_npz['x']
@@ -279,7 +280,6 @@ def main():
             v_result = piv_npz['v']
             speed    = np.hypot(u_result, v_result)
         else:
-            frame = img.shape[0]
             norm_img = np.stack([utils.normalize_frame(f) for f in img])
             results = []
             if not MULTIPROCESS:
