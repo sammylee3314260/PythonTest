@@ -12,7 +12,7 @@ DEBUG: Final[bool] = False
 INPUT_PATH: Final[str|None|List[str]] = None  # You can put file path here, or None for other input options
 FILE_TYPE: str|None = None          # 'npy' or 'tiff' or None (auto determine)
 PIXEL_SIZE: float|None = None
-TIME_STEP: float|None = 15.0        # Time steps in min
+TIME_STEP: float|None = None        # Time steps in min
 TIME_UNIT: str|None = "min"          # Time Unit
 MULTIPROCESS: Final[bool] = False if DEBUG else True
 WORKERS_LIMIT: Final[int] = 16
@@ -270,97 +270,111 @@ def main():
         if TIME_UNIT is None: print(f"no time unit found, you should take care of this yourself!!"); TIME_UNIT = ""
 
         ### Start PIV analysis
-        frame = img.shape[0]
-        norm_img = np.stack([utils.normalize_frame(f) for f in img])
-        results = []
-        if not MULTIPROCESS:
-            for t in tqdm(range(frame-1), desc=f"PIV Processing {f.stem}"):
-                results.append(
-                    run_simple_multipass((norm_img[t], norm_img[t+1]))
-                    )
+        PIV_NPZ_OUTPUT_PATH = OUTPUT_FOLDER / f"{f.stem}_piv_result.npz"
+        if PIV_NPZ_OUTPUT_PATH.exists():
+            piv_npz = np.load(str(PIV_NPZ_OUTPUT_PATH))
+            x_result = piv_npz['x']
+            y_result = piv_npz['y']
+            u_result = piv_npz['u']
+            v_result = piv_npz['v']
+            speed    = np.hypot(u_result, v_result)
         else:
-            image_pairs = [(norm_img[t], norm_img[t+1]) for t in range(frame-1)]
-            with ProcessPoolExecutor(max_workers=min(workers, WORKERS_LIMIT)) as executor:
-                results = list(tqdm(
-                    executor.map(run_simple_multipass, image_pairs),
-                    total=len(image_pairs),
-                    desc = 'Multiprocess PIV processing'
-                ))
-            del image_pairs
-            gc.collect() # force garbage collection after multiprocessing to free memory
-        if any(r is None for r in results):
-            print('There are None (should be error) in the PIV process, continue')
-            failed.append(f)
-            continue
-        # result_flipped = np.flip(results,axis=2) # I think I can do this to flip y axis
-        x_result = np.stack([r[0] for r in results])
-        y_result = np.stack([r[1] for r in results])
-        u_result = np.stack([r[2] for r in results])
-        v_result = np.stack([r[3] for r in results])
-        speed = np.hypot(u_result, v_result)
-        if DEBUG:
-            print(x_result[0])
-            print(y_result[0])
-            print(results[0][2])
-            print(u_result[0])
-            print(v_result[0])
-            print(np.flip(results[0][2],axis=0) == u_result[0])
-            print((np.flip(results[0][2],axis=0) == u_result[0]).all())
-            exit()
-            '''So the whole problem is: the coordinate of openpiv starts from lower left. So its y axis is inverted like this:
-                (0,2) (1,2) (2,2)
-                (0,1) (1,1) (2,1)
-                (0,0) (1,0) (2,0)
-                so if I plot directly the whole plot will be inverted along y axis. so I flip it.
-                But for quantification the coordinates are according to pixel location, so should not affect too much.'''
-        '''
-        # If you want to plot the quiver plot of the PIV result, you can do it like this:
-        plt.imshow(np.flip(norm_img[0],axis=0), cmap='gray') # plot the first frame
-        plt.quiver(x_result[0], y_result[0], u_result[0], v_result[0], color='g') # plot arrow
-        breakpoint() # check the quiver plot, you can save it or show it. If you show it, the program will stall until you close the plot.
-        # plt.savefig(OUTPUT_FOLDER / 'quiver.png') # Can directly save this quiver/image overlay.
-        '''
-        if SAVE_PIV_VIDEOS:
-            save_piv_videos_cv2(norm_img, x_result, np.flip(y_result,axis=1), u_result, v_result,
-                                str(OUTPUT_FOLDER / f"{f.stem}_piv_result.mp4"),
-                                scale=0.8,thickness=1)
-        np.savez(str(OUTPUT_FOLDER / f"{f.stem}_piv_result.npz"), x=x_result, y=y_result, u=u_result, v=v_result)
+            frame = img.shape[0]
+            norm_img = np.stack([utils.normalize_frame(f) for f in img])
+            results = []
+            if not MULTIPROCESS:
+                for t in tqdm(range(frame-1), desc=f"PIV Processing {f.stem}"):
+                    results.append(
+                        run_simple_multipass((norm_img[t], norm_img[t+1]))
+                        )
+            else:
+                image_pairs = [(norm_img[t], norm_img[t+1]) for t in range(frame-1)]
+                with ProcessPoolExecutor(max_workers=min(workers, WORKERS_LIMIT)) as executor:
+                    results = list(tqdm(
+                        executor.map(run_simple_multipass, image_pairs),
+                        total=len(image_pairs),
+                        desc = 'Multiprocess PIV processing'
+                    ))
+                del image_pairs
+                gc.collect() # force garbage collection after multiprocessing to free memory
+            if any(r is None for r in results):
+                print('There are None (should be error) in the PIV process, continue')
+                failed.append(f)
+                continue
+            # result_flipped = np.flip(results,axis=2) # I think I can do this to flip y axis
+            x_result = np.stack([r[0] for r in results])
+            y_result = np.stack([r[1] for r in results])
+            u_result = np.stack([r[2] for r in results])
+            v_result = np.stack([r[3] for r in results])
+            speed    = np.hypot(u_result, v_result)
+            if DEBUG:
+                print(x_result[0])
+                print(y_result[0])
+                print(results[0][2])
+                print(u_result[0])
+                print(v_result[0])
+                print(np.flip(results[0][2],axis=0) == u_result[0])
+                print((np.flip(results[0][2],axis=0) == u_result[0]).all())
+                exit()
+                '''So the whole problem is: the coordinate of openpiv starts from lower left. So its y axis is inverted like this:
+                    (0,2) (1,2) (2,2)
+                    (0,1) (1,1) (2,1)
+                    (0,0) (1,0) (2,0)
+                    so if I plot directly the whole plot will be inverted along y axis. so I flip it.
+                    But for quantification the coordinates are according to pixel location, so should not affect too much.'''
+            '''
+            # If you want to plot the quiver plot of the PIV result, you can do it like this:
+            plt.imshow(np.flip(norm_img[0],axis=0), cmap='gray') # plot the first frame
+            plt.quiver(x_result[0], y_result[0], u_result[0], v_result[0], color='g') # plot arrow
+            breakpoint() # check the quiver plot, you can save it or show it. If you show it, the program will stall until you close the plot.
+            # plt.savefig(OUTPUT_FOLDER / 'quiver.png') # Can directly save this quiver/image overlay.
+            '''
+            if SAVE_PIV_VIDEOS:
+                save_piv_videos_cv2(norm_img, x_result, np.flip(y_result,axis=1), u_result, v_result,
+                                    str(OUTPUT_FOLDER / f"{f.stem}_piv_result.mp4"),
+                                    scale=0.8,thickness=1)
+            np.savez(str(PIV_NPZ_OUTPUT_PATH), x=x_result, y=y_result, u=u_result, v=v_result)
 
         ### Run Chan-Vese
-        img_proc = [image_pre_process(i) for i in norm_img[1:]] # No need to deal with first frame
-        if not MULTIPROCESS: 
-            # if not on cluster just use single processor not use parallel,
-            # seems like it becomes very slow on my computer?
-            if DEBUG: print(f"shape of images = {img_proc.shape}")
-            # del img_proc[0] # No need to deal with the first img
-
-            results = []
-            for i in tqdm(img_proc,  desc = 'Chan-Vese Processing'):
-                results.append(run_chan_vese(i))
-                # breakpoint() # check the results in cli mode exit()
-            if DEBUG: print("") # 1: put a \n, 2: flush stdout cache
+        CHAN_VESE_NPY_OUTPUT_PATH = OUTPUT_FOLDER / f"{f.stem}_mask_result.npy"
+        if CHAN_VESE_NPY_OUTPUT_PATH.exists():
+            results_new = np.load(str(CHAN_VESE_NPY_OUTPUT_PATH))
         else:
-            with ProcessPoolExecutor(max_workers=min(workers,WORKERS_LIMIT)) as executor:
-                results = list(tqdm(
-                    executor.map(run_chan_vese, img_proc),
-                    total=len(img_proc),
-                    desc = 'Multiprocess Chan-Vese Processing'
-                ))
-            if DEBUG: print("") # 1: put a \n, 2: flush cache
+            img_proc = [image_pre_process(i) for i in norm_img[1:]] # No need to deal with first frame
+            if not MULTIPROCESS: 
+                # if not on cluster just use single processor not use parallel,
+                # seems like it becomes very slow on my computer?
+                if DEBUG: print(f"shape of images = {img_proc.shape}")
+                # del img_proc[0] # No need to deal with the first img
 
-        ### Post masking data analysis
-        results = np.stack(results)
-        results_new = np.stack([get_largest_region(mask) for mask in results])
-        # Save Chan-Vese-ed mask
-        result_uint8 = results_new.astype('uint8')*255
-        np.save(str(OUTPUT_FOLDER / f"{f.stem}_mask_result"),results_new)
-        # Save masks (ideally w/ jpeg or mp4 for validation) and analysis results
-        if SAVE_MASK_TIFF:
-            tifffile.imwrite(str(OUTPUT_FOLDER / f"{f.stem}_mask_result.tif"),
-                        result_uint8, imagej=True, dtype=result_uint8.dtype,
-                        software='ImageJ',
-                        metadata={'axes':'TYX'})
-        # exit()
+                results = []
+                for i in tqdm(img_proc,  desc = 'Chan-Vese Processing'):
+                    results.append(run_chan_vese(i))
+                    # breakpoint() # check the results in cli mode exit()
+                if DEBUG: print("") # 1: put a \n, 2: flush stdout cache
+            else:
+                with ProcessPoolExecutor(max_workers=min(workers,WORKERS_LIMIT)) as executor:
+                    results = list(tqdm(
+                        executor.map(run_chan_vese, img_proc),
+                        total=len(img_proc),
+                        desc = 'Multiprocess Chan-Vese Processing'
+                    ))
+                if DEBUG: print("") # 1: put a \n, 2: flush cache
+
+            ### Post masking data analysis
+            results = np.stack(results)
+            results_new = np.stack([get_largest_region(mask) for mask in results])
+            # Save Chan-Vese-ed mask
+            result_uint8 = results_new.astype('uint8')*255
+            np.save(str(OUTPUT_FOLDER / f"{f.stem}_mask_result"),results_new)
+            # Save masks (ideally w/ jpeg or mp4 for validation) and analysis results
+            if SAVE_MASK_TIFF:
+                tifffile.imwrite(str(OUTPUT_FOLDER / f"{f.stem}_mask_result.tif"),
+                            result_uint8, imagej=True, dtype=result_uint8.dtype,
+                            software='ImageJ',
+                            metadata={'axes':'TYX'})
+        
+        # PIV result quantification
         results_resize = np.stack([transform.resize(mask, speed[0].shape, order=0, preserve_range=True).astype(bool) for mask in results_new])
 
         average_speed = [np.nanmean(speed[i][results_resize[i]]) for i in range(frame-1)]
@@ -382,10 +396,16 @@ def main():
 
         
     # Data Processing: 5. Save the results in csv files for further analysis.
-    speed_df    = pd.DataFrame(speed_dict)
-    print(f"The data is corrected with: PIXEL_SIZE {PIXEL_SIZE} um/px, TIME_STEP {TIME_STEP} UNIT {TIME_UNIT}.")
-    speed_um_df = pd.DataFrame(speed_dict_um)
-    order_df    = pd.DataFrame(order_parameter_dict)
+    if TIME_UNIT == "min": print(f"The data is corrected with: PIXEL_SIZE {PIXEL_SIZE} um/px, TIME_STEP {TIME_STEP} UNIT {TIME_UNIT}.")
+    else: print(f"The data is corrected with: PIXEL_SIZE {PIXEL_SIZE} um/px; Not corrected with: TIME_STEP {TIME_STEP} UNIT {TIME_UNIT}.")
+    # Not for different length array
+    # speed_df    = pd.DataFrame(speed_dict)
+    # speed_um_df = pd.DataFrame(speed_dict_um)
+    # order_df    = pd.DataFrame(order_parameter_dict)
+    # In case the Zen timelapse crash and the length of array is not the same.
+    speed_df    = pd.DataFrame({k: pd.Series(v) for k, v in speed_dict.items()})
+    speed_um_df = pd.DataFrame({k: pd.Series(v) for k, v in speed_dict_um.items()})
+    order_df    = pd.DataFrame({k: pd.Series(v) for k, v in order_parameter_dict.items()})
     speed_df.index.name    = 'Frame_index'
     speed_um_df.index.name = 'Frame_index'
     order_df.index.name    = 'Frame_index'
